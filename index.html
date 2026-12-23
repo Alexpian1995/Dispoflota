@@ -562,7 +562,7 @@ R&G: <code style="background:var(--bg);padding:1px 5px;border-radius:3px">3456</
 const EMPRESAS = {
 LIS: ['EYX466','GUQ633','GUQ642','GUQ646','GUR182','LCO252','LGU377','LGU484','PSX834','PSX838','PSX839','PSX938','PSX939','PSX989','QJX393','QJX415','QJX708','QJX762','QJX763','QJX801','QJX802','TMV723','TMV725','TMV730','TMV733','TMV790','TMV880','TMV882','TMV958','TMW056','TMW240','TMW767','TMW770','TMW771','TMW774','TMW775','TMX036','TMX037','TMX038','TMX041','TMX042','TMX331','TMX332','TMX666','VCM259','VEI379','VEI387','VEJ193','VEK250','VEK263','VEL949','VEM355','VEM383','VEN027','VEP916','WNZ755','QZY208','QZY209'],
 SURTICERVEZA: ['LJT727','LJT729','LJT736','LJT742','LJV510','LJV511','LJV512','PRZ254','VEI377','WNZ753'],
-'R&G': ['JTX912','LCN251','LCO265','LJT735','PRZ362','TMW835','UYX129','UYX742','QZY207']
+'R&G': ['JTX912','LCN251','LCO265','LJT735','PRZ362','TMW835','UYX129','UYX742','QZY207','QZY958','QZY961']
 };
 const PLACAS = [...EMPRESAS.LIS, ...EMPRESAS.SURTICERVEZA, ...EMPRESAS['R&G']];
 const FIREBASE_CONFIG = {
@@ -877,13 +877,31 @@ fbOnline = false;
 function consolidarAdminData(){
 let todosLosDias = [];
 if(adminEmpresaFilter === 'TODAS'){
-todosLosDias = [
-...adminData.LIS,
-...adminData.SURTICERVEZA,
-...adminData['R&G']
-];
+  // ✅ Consolidar por FECHA: fusionar el mismo día de las 3 empresas
+  const porFecha = {};
+  ['LIS','SURTICERVEZA','R&G'].forEach(emp => {
+    (adminData[emp]||[]).forEach(d => {
+      if(!porFecha[d.fecha]){
+        porFecha[d.fecha] = {
+          fecha:d.fecha, total:0, op:null,
+          placasEnTaller:[], retornados:[], pendientes:[], novedadesConductores:[],
+          _empresas:{}, _empresa:'TODAS'
+        };
+      }
+      const g = porFecha[d.fecha];
+      g.total += d.total||0;
+      if(d.op!=null) g.op = (g.op||0) + d.op;
+      (d.placasEnTaller||[]).forEach(p => g.placasEnTaller.push({...p, _empresa:emp}));
+      (d.retornados||[]).forEach(r => g.retornados.push({...r, _empresa:emp}));
+      (d.pendientes||[]).forEach(x => g.pendientes.push(x));
+      (d.novedadesConductores||[]).forEach(x => g.novedadesConductores.push(x));
+      g._empresas[emp] = d;
+    });
+  });
+  todosLosDias = Object.values(porFecha);
+  todosLosDias.forEach(d => { d.snapshot = calcSnap(d); });
 } else {
-todosLosDias = adminData[adminEmpresaFilter] || [];
+  todosLosDias = (adminData[adminEmpresaFilter]||[]).map(d => ({...d, _empresa:adminEmpresaFilter}));
 }
 todosLosDias.sort((a,b) => a.fecha.localeCompare(b.fecha));
 state.days = todosLosDias;
@@ -893,10 +911,8 @@ renderSidebar();
 if(curPage==='an') renderAn();
 if(curPage==='gest') renderGest(null,null);
 if(curPage==='cal') renderCal();
-if(curPage==='cos') renderCos();
 if(curPage==='placas') renderPlacas();
-const total = todosLosDias.length;
-setSyncStatus('ok', `Admin · ${total} días totales`);
+setSyncStatus('ok', `Admin · ${todosLosDias.length} días consolidados`);
 }
 function setSyncStatus(type, msg){
 const dot = document.getElementById('sync-dot');
@@ -1289,7 +1305,7 @@ return`<div class="panel">
 //  LISTA DE SISTEMAS (Asegúrate de que esté en el ámbito global)
 // ═══════════════════════════════════════════════
 const SISTEMAS_LIST = [
-'MOTOR','FRENOS',,'RTM','EMBRAGUE','TRANSMISIÓN','DIFERENCIAL',
+'MOTOR','FRENOS','TELEMETRIA','RTM','EMBRAGUE','TRANSMISIÓN','DIFERENCIAL',
 'DIRECCIÓN','SUSPENSIÓN','ELÉCTRICO','CARROCERÍA','SAFETY/BLOQUEADO',
 'AIRE/COMPRESOR','ACEITE/FUGAS','LLANTAS','VIDRIOS/CARPA/ESPEJOS','PUERTA','PREVENTIVO','CORRECTIVO','OTRO'
 ];
@@ -1608,6 +1624,7 @@ let planes = loadPlanes();
 function renderGest(filtroMes=null, filtroAnio=null){
 if(filtroMes===null && filtroAnio===null){filtroMes = window._gestFiltroMes || null;filtroAnio = window._gestFiltroAnio || null;}
 else {window._gestFiltroMes = filtroMes;window._gestFiltroAnio = filtroAnio;}
+const filtroDia = window._gestFiltroDia || null;
 if(!state.days.length){document.getElementById('gest-view').innerHTML=`<div class="nodata" style="padding:80px"><div style="font-size:40px">📭</div><p>Sin datos aún</p></div>`;return;}
 const meses = {};
 state.days.forEach(d=>{const m = d.fecha.slice(0,7);if(!meses[m]) meses[m]={key:m, dias:[], label:''};meses[m].dias.push(d);});
@@ -1619,16 +1636,13 @@ else if(filtroAnio){const yearMonths = mesList.filter(m=>m.key.startsWith(filtro
 else {mesActual = mesList[mesList.length-1];mesAnterior = mesList.length>1 ? mesList[mesList.length-2] : null;}
 function mesStats(m){const info = m.dias.map(d=>getDispInfo(d));const avgPct = info.reduce((a,i)=>a+i.pct,0)/info.length;const avgTaller = info.reduce((a,i)=>a+i.enTaller,0)/info.length;const diasMeta = info.filter(i=>i.enTaller<=META_TALLER).length;const sistemas = {};m.dias.forEach(d=>d.placasEnTaller.forEach(p=>{const s=getSist(p.novedad,p.sistema); sistemas[s]=(sistemas[s]||0)+1;}));const topSist = Object.entries(sistemas).sort((a,b)=>b[1]-a[1]);
 const placasDias = {};
-m.dias.forEach(d=>d.placasEnTaller.forEach(p=>{
-  if(p.retornado) return;
-  placasDias[p.placa]=(placasDias[p.placa]||0)+1;
-}));
+m.dias.forEach(d=>d.placasEnTaller.forEach(p=>{if(p.retornado) return;placasDias[p.placa]=(placasDias[p.placa]||0)+1;}));
 const topPlacas = Object.entries(placasDias).sort((a,b)=>b[1]-a[1]).slice(0,8);const totalRetornados = m.dias.reduce((a,d)=>a+d.retornados.length,0);return {avgPct,avgTaller,diasMeta,topSist,topPlacas,totalRetornados,totalDias:m.dias.length};}
-const lastDay = state.days[state.days.length-1];
-const alertas = [];
+const lastDay = (filtroDia ? state.days.find(d=>d.fecha===filtroDia) : null) || state.days[state.days.length-1];
 const enTallerActivos = lastDay.placasEnTaller.filter(p=>!p.retornado);
-enTallerActivos.forEach(p=>{if(p.diasEnTaller>=10 && !isRestriccion(p.status)){alertas.push({nivel:'red', icon:'🚨', titulo:`${p.placa} lleva ${p.diasEnTaller} días en taller`, sub:`${p.novedad||'Sin novedad'} · ${p.taller||'Sin taller'} · Ingresó ${fmtF(p.fechaIngreso)} ${esAdmin?empresaBadge(lastDay._empresa):''}`});} else if(p.diasEnTaller>=5 && !isRestriccion(p.status)){alertas.push({nivel:'amber', icon:'⚠️', titulo:`${p.placa} lleva ${p.diasEnTaller} días en taller`, sub:`${p.novedad||'Sin novedad'} · ${p.taller||'Sin taller'} ${esAdmin?empresaBadge(lastDay._empresa):''}`});}});
-if(enTallerActivos.filter(p=>!isRestriccion(p.status)).length > META_TALLER){const sobre = enTallerActivos.filter(p=>!isRestriccion(p.status)).length - META_TALLER;alertas.unshift({nivel:'red', icon:'🎯', titulo:`Meta incumplida: ${sobre} vehículo${sobre>1?'s':''} sobre el límite de ${META_TALLER}`, sub:`Hoy hay ${enTallerActivos.filter(p=>!isRestriccion(p.status)).length} vehículos inoperativos en taller ${esAdmin?empresaBadge(lastDay._empresa):''}`});}
+const alertas = [];
+enTallerActivos.forEach(p=>{if(p.diasEnTaller>=10 && !isRestriccion(p.status)){alertas.push({nivel:'red', icon:'🚨', titulo:`${p.placa} lleva ${p.diasEnTaller} días en taller`, sub:`${p.novedad||'Sin novedad'} · ${p.taller||'Sin taller'} · Ingresó ${fmtF(p.fechaIngreso)} ${esAdmin&&p._empresa?empresaBadge(p._empresa):''}`});} else if(p.diasEnTaller>=5 && !isRestriccion(p.status)){alertas.push({nivel:'amber', icon:'⚠️', titulo:`${p.placa} lleva ${p.diasEnTaller} días en taller`, sub:`${p.novedad||'Sin novedad'} · ${p.taller||'Sin taller'} ${esAdmin&&p._empresa?empresaBadge(p._empresa):''}`});}});
+if(enTallerActivos.filter(p=>!isRestriccion(p.status)).length > META_TALLER){const sobre = enTallerActivos.filter(p=>!isRestriccion(p.status)).length - META_TALLER;alertas.unshift({nivel:'red', icon:'🎯', titulo:`Meta incumplida: ${sobre} vehículo${sobre>1?'s':''} sobre el límite de ${META_TALLER}`, sub:`${fmtF(lastDay.fecha)}: hay ${enTallerActivos.filter(p=>!isRestriccion(p.status)).length} vehículos inoperativos en taller`});}
 const stActual = mesStats(mesActual);
 if(stActual.topSist.length>0 && stActual.topSist[0][1]>=3){alertas.push({nivel:'amber', icon:'⚙️', titulo:`Sistema más afectado: ${stActual.topSist[0][0]}`, sub:`${stActual.topSist[0][1]} ingresos este mes · Considera un mantenimiento preventivo`});}
 if(stActual.avgPct < 88){alertas.push({nivel:'red', icon:'📉', titulo:`Disponibilidad bajo el 88% este mes`, sub:`Promedio: ${stActual.avgPct.toFixed(1)}% · Meta sugerida: ≥90%`});} else if(stActual.avgPct >= 92){alertas.push({nivel:'green', icon:'🌟', titulo:`Excelente disponibilidad este mes`, sub:`Promedio: ${stActual.avgPct.toFixed(1)}% · Por encima de la meta ≥90%`});}
@@ -1649,10 +1663,31 @@ if(mesAnterior){const stP = mesStats(mesAnterior);const rows = [{lbl:'% Disponib
 const anios = [...new Set(mesList.map(m=>m.key.slice(0,4)))].sort((a,b)=>b.localeCompare(a));
 const mesesDelAnio = filtroAnio?mesList.filter(m=>m.key.startsWith(filtroAnio)).reverse():mesList.filter(m=>m.key.startsWith((filtroMes||mesActual.key).slice(0,4))).reverse();
 const nomMeses = ['','Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
-const anioTabs = anios.map(a=>`<button class="mtab ${a===filtroAnio?'on':''}" onclick="renderGest(null,'${a}')" style="font-size:12px;padding:5px 14px">${a}</button>`).join('');
-const mesTabs = mesesDelAnio.map(m=>{const [y,mo]=m.key.split('-');const isActive = filtroMes===m.key;return`<button class="mtab ${isActive?'on':''}" onclick="renderGest('${m.key}',null)" style="font-size:11px">${nomMeses[+mo]}</button>`;}).join('');
-const periodoLabel = filtroAnio?filtroAnio:filtroMes?mesActual.label:mesActual.label + ' (actual)';
-document.getElementById('gest-view').innerHTML = `<div style="margin-bottom:14px"><div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:8px;margin-bottom:10px"><div><h2 style="font-family:'Syne',sans-serif;font-size:18px;font-weight:800">🚨 Gestión y Alertas</h2><p style="font-size:11px;color:var(--slate)">UC Girardota · ${esAdmin?'Modo Admin · ':''}${empresaActual?'Empresa: '+empresaActual+' · ':''}Período: <strong>${periodoLabel}</strong></p></div><button class="btn bo btn-sm" onclick="window._gestFiltroMes=null;window._gestFiltroAnio=null;renderGest(null,null)">↺ Mes actual</button></div>${esAdmin?`<div class="admin-filter-bar"><span style="font-size:10px;font-weight:700;color:var(--slate);text-transform:uppercase;margin-right:4px">Filtrar por empresa:</span><button class="admin-filter-btn ${adminEmpresaFilter==='TODAS'?'on':''}" onclick="adminEmpresaFilter='TODAS';cargarDatosEmpresa();setTimeout(()=>renderGest(null,null),100)">🌐 Todas</button><button class="admin-filter-btn ${adminEmpresaFilter==='LIS'?'on':''}" onclick="adminEmpresaFilter='LIS';cargarDatosEmpresa();setTimeout(()=>renderGest(null,null),100)">🏢 LIS</button><button class="admin-filter-btn ${adminEmpresaFilter==='SURTICERVEZA'?'on':''}" onclick="adminEmpresaFilter='SURTICERVEZA';cargarDatosEmpresa();setTimeout(()=>renderGest(null,null),100)">🍺 Surticerveza</button><button class="admin-filter-btn ${adminEmpresaFilter==='R&G'?'on':''}" onclick="adminEmpresaFilter='R&G';cargarDatosEmpresa();setTimeout(()=>renderGest(null,null),100)">🚚 RG</button></div>`:''}<div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px;align-items:center"><span style="font-size:10px;font-weight:700;color:var(--slate);text-transform:uppercase;letter-spacing:.5px;margin-right:4px">Año</span>${anioTabs}</div><div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center"><span style="font-size:10px;font-weight:700;color:var(--slate);text-transform:uppercase;letter-spacing:.5px;margin-right:4px">Mes</span>${mesTabs}${filtroAnio?`<span style="font-size:10px;color:var(--slate);margin-left:4px">← todos los meses del año</span>`:''}</div></div><div class="dash-card" style="margin-bottom:16px"><div class="dash-title">🔔 Alertas activas — ${fmtF(lastDay.fecha)} ${esAdmin?empresaBadge(lastDay._empresa):''}</div>${alertas.map(a=>`<div class="alert-item a-${a.nivel}"><span class="alert-icon">${a.icon}</span><div class="alert-txt"><div class="alert-title">${a.titulo}</div><div class="alert-sub">${a.sub}</div></div></div>`).join('')}</div><div class="dash-card" style="margin-bottom:16px"><div class="dash-title">🚗 Vehículos en taller ahora<span style="font-size:10px;font-weight:400;color:var(--slate);margin-left:4px">clic para ver historial</span></div><div class="veh-grid">${enTallerActivos.length===0?'<div class="nodata"><p>✅ Todos los vehículos disponibles</p></div>':enTallerActivos.map(p=>{const cls = p.diasEnTaller>=10?'vc-bad':p.diasEnTaller>=5?'vc-warn':'vc-ok';const emoji = isRestriccion(p.status)?'🟡':p.diasEnTaller>=10?'🔴':p.diasEnTaller>=5?'🟠':'🟢';return`<div class="veh-card ${cls}" onclick="showPlacaDetail('${p.placa}')"><span class="veh-car">🚛</span><div>${emoji}</div><div class="veh-placa">${p.placa}</div><div class="veh-dias" style="color:${p.diasEnTaller>=10?'var(--red)':p.diasEnTaller>=5?'var(--amber)':'var(--green)'}">${p.diasEnTaller}d</div><div class="veh-sist">${getSist(p.novedad,p.sistema)}</div>${esAdmin?`<div style="font-size:9px;color:var(--slate);margin-top:2px">${empresaBadge(lastDay._empresa)}</div>`:''}</div>`;}).join('')}</div></div><div class="dash-grid"><div class="dash-card"><div class="dash-title">📈 Tendencia de disponibilidad</div>${trendData.length<2?'<div class="nodata"><p>Se necesitan al menos 2 meses</p></div>':`<svg class="trend-svg" viewBox="0 0 ${svgW} ${svgH}" style="width:100%;height:auto"><defs><linearGradient id="tg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2563eb" stop-opacity=".25"/><stop offset="100%" stop-color="#2563eb" stop-opacity="0"/></linearGradient></defs>${[0,.25,.5,.75,1].map(f=>{const y=padT+(svgH-padT-padB)*f;const v=(maxPct-f*(maxPct-minPct)).toFixed(0);return`<line x1="${padL}" y1="${y}" x2="${svgW-padR}" y2="${y}" stroke="#e2e8f0" stroke-width="1"/><text x="${padL-4}" y="${y+4}" font-size="9" fill="#94a3b8" text-anchor="end">${v}%</text>`}).join('')}<polygon points="${areaPoints}" fill="url(#tg)"/><polyline points="${points}" fill="none" stroke="#2563eb" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>${trendData.map((t,i)=>{const x=padL+i*xStep, y=yScale(+t.pct);const clr=+t.pct>=90?'#059669':+t.pct>=85?'#d97706':'#dc2626';return`<circle cx="${x}" cy="${y}" r="5" fill="${clr}" stroke="#fff" stroke-width="2"/><text x="${x}" y="${svgH-padB+14}" font-size="9" fill="#64748b" text-anchor="middle">${t.label}</text><text x="${x}" y="${y-9}" font-size="9" fill="${clr}" text-anchor="middle" font-weight="700">${t.pct}%</text>`}).join('')}</svg>`}</div><div class="dash-card"><div class="dash-title">📊 Comparativo mensual</div>${compHTML}</div><div class="dash-card"><div class="dash-title">⚙️ Sistemas afectados — ${mesActual.label}</div><div class="bar-chart">${stA.topSist.slice(0,7).map(([s,n])=>`<div class="bar-row"><span class="bar-lbl">${s}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round(n/maxSist*100)}%;background:var(--orange)"></div></div><span class="bar-val" style="color:var(--orange)">${n}</span></div>`).join('')||'<div class="nodata"><p>Sin datos</p></div>'}</div></div><div class="dash-card"><div class="dash-title">🚛 Top placas — ${mesActual.label}<span style="font-size:10px;font-weight:400;color:var(--blue);cursor:pointer" onclick="showPlacaDetail('${stA.topPlacas[0]?.[0]||''}')">ver historial →</span></div><div class="bar-chart">${stA.topPlacas.map(([p,d],i)=>{const colors=['#2563eb','#7c3aed','#059669','#d97706','#dc2626','#0891b2','#64748b','#1d4ed8'];return`<div class="bar-row" onclick="showPlacaDetail('${p}')" style="cursor:pointer"><span class="placa" style="font-size:10px">${p}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round(d/maxPlaca*100)}%;background:${colors[i%colors.length]}"></div></div><span class="bar-val" style="color:${colors[i%colors.length]}">${d}d</span></div>`}).join('')||'<div class="nodata"><p>Sin datos</p></div>'}</div></div><div class="dash-card dash-card-full"><div class="dash-title" style="justify-content:space-between"><span>📋 Planes de acción</span>${isEditor?`<button class="btn bp btn-sm" onclick="showAddPlan()">＋ Agregar plan</button>`:''}</div><div id="planes-list">${renderPlanesHTML()}</div></div></div>`;
+const anioTabs = anios.map(a=>`<button class="mtab ${a===filtroAnio?'on':''}" onclick="window._gestFiltroDia=null;renderGest(null,'${a}')" style="font-size:12px;padding:5px 14px">${a}</button>`).join('');
+const mesTabs = mesesDelAnio.map(m=>`<button class="mtab ${filtroMes===m.key?'on':''}" onclick="window._gestFiltroDia=null;renderGest('${m.key}',null)" style="font-size:11px">${nomMeses[+m.key.split('-')[1]]}</button>`).join('');
+
+// ✅ CORRECCIÓN: Mostrar TODOS los días del mes (no solo los últimos 20)
+// Ordenados del más reciente al más antiguo
+const diasDelPeriodo = mesActual.dias.map(d=>d.fecha).sort().reverse();
+const diaTabs = diasDelPeriodo.map(f=>{
+  const activo = filtroDia===f;
+  const [yr, mo, dia] = f.split('-');
+  const diaNum = parseInt(dia);
+  const mesNum = parseInt(mo);
+  const border = activo ? '2px solid var(--blue)' : '1.5px solid var(--border)';
+  const bg = activo ? 'var(--blue)' : 'var(--card)';
+  const color = activo ? '#fff' : 'var(--text)';
+  const peso = activo ? '700' : '600';
+  return`<button class="mtab" style="font-size:10px;padding:3px 8px;border:${border};background:${bg};color:${color};font-weight:${peso};flex-shrink:0" onclick="window._gestFiltroDia=${activo?'null':`'${f}'`};renderGest(window._gestFiltroMes,window._gestFiltroAnio)" title="Click para ver detalle de ${fmtF(f)}">${diaNum}/${mesNum}</button>`;
+}).join('');
+
+// ✅ Resumen por empresa del día seleccionado
+const resumenEmp = {};
+enTallerActivos.forEach(p=>{const e=p._empresa||lastDay._empresa||'—';resumenEmp[e]=(resumenEmp[e]||0)+1;});
+const resumenHTML = Object.keys(resumenEmp).length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${Object.entries(resumenEmp).map(([e,n])=>`<span class="chip" style="background:var(--blue-lt)">${empresaBadge(e)||e} <span>${n} en taller</span></span>`).join('')}</div>` : '';
+
+const periodoLabel = filtroDia ? `📅 ${fmtF(lastDay.fecha)}` : (filtroAnio?filtroAnio:filtroMes?mesActual.label:mesActual.label + ' (actual)');
+document.getElementById('gest-view').innerHTML = `<div style="margin-bottom:14px"><div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:8px;margin-bottom:10px"><div><h2 style="font-family:'Syne',sans-serif;font-size:18px;font-weight:800">🚨 Gestión y Alertas</h2><p style="font-size:11px;color:var(--slate)">UC Girardota · ${esAdmin?'Modo Admin · ':''}${empresaActual?'Empresa: '+empresaActual+' · ':''}Período: <strong>${periodoLabel}</strong>${filtroDia?' · alertas y taller de ese día':''}</p></div><button class="btn bo btn-sm" onclick="window._gestFiltroMes=null;window._gestFiltroAnio=null;window._gestFiltroDia=null;renderGest(null,null)">↺ Mes actual</button></div>${esAdmin?`<div class="admin-filter-bar"><span style="font-size:10px;font-weight:700;color:var(--slate);text-transform:uppercase;margin-right:4px">Filtrar por empresa:</span><button class="admin-filter-btn ${adminEmpresaFilter==='TODAS'?'on':''}" onclick="adminEmpresaFilter='TODAS';window._gestFiltroDia=null;cargarDatosEmpresa();setTimeout(()=>renderGest(null,null),100)">🌐 Todas</button><button class="admin-filter-btn ${adminEmpresaFilter==='LIS'?'on':''}" onclick="adminEmpresaFilter='LIS';window._gestFiltroDia=null;cargarDatosEmpresa();setTimeout(()=>renderGest(null,null),100)">🏢 LIS</button><button class="admin-filter-btn ${adminEmpresaFilter==='SURTICERVEZA'?'on':''}" onclick="adminEmpresaFilter='SURTICERVEZA';window._gestFiltroDia=null;cargarDatosEmpresa();setTimeout(()=>renderGest(null,null),100)">🍺 Surticerveza</button><button class="admin-filter-btn ${adminEmpresaFilter==='R&G'?'on':''}" onclick="adminEmpresaFilter='R&G';window._gestFiltroDia=null;cargarDatosEmpresa();setTimeout(()=>renderGest(null,null),100)">🚚 RG</button></div>`:''}<div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px;align-items:center"><span style="font-size:10px;font-weight:700;color:var(--slate);text-transform:uppercase;letter-spacing:.5px;margin-right:4px">Año</span>${anioTabs}</div><div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-bottom:6px"><span style="font-size:10px;font-weight:700;color:var(--slate);text-transform:uppercase;letter-spacing:.5px;margin-right:4px">Mes</span>${mesTabs}</div><div style="display:flex;gap:4px;align-items:center;overflow-x:auto;padding-bottom:4px;-webkit-overflow-scrolling:touch"><span style="font-size:10px;font-weight:700;color:var(--slate);text-transform:uppercase;letter-spacing:.5px;margin-right:4px;flex-shrink:0">Día</span>${diaTabs}${filtroDia?`<button class="btn bo btn-xs" onclick="window._gestFiltroDia=null;renderGest(window._gestFiltroMes,window._gestFiltroAnio)" style="flex-shrink:0">✕ Ver mes completo</button>`:'<span style="font-size:10px;color:var(--slate);margin-left:4px;flex-shrink:0">← clic en un día para ver detalle</span>'}</div></div><div class="dash-card" style="margin-bottom:16px"><div class="dash-title">🔔 Alertas activas — ${fmtF(lastDay.fecha)} ${esAdmin?empresaBadge(lastDay._empresa):''}</div>${resumenHTML}${alertas.map(a=>`<div class="alert-item a-${a.nivel}"><span class="alert-icon">${a.icon}</span><div class="alert-txt"><div class="alert-title">${a.titulo}</div><div class="alert-sub">${a.sub}</div></div></div>`).join('')}</div><div class="dash-card" style="margin-bottom:16px"><div class="dash-title">🚗 Vehículos en taller ${filtroDia?'el '+fmtF(lastDay.fecha):'ahora'}<span style="font-size:10px;font-weight:400;color:var(--slate);margin-left:4px">clic para ver historial</span></div><div class="veh-grid">${enTallerActivos.length===0?'<div class="nodata"><p>✅ Todos los vehículos disponibles</p></div>':enTallerActivos.map(p=>{const cls = p.diasEnTaller>=10?'vc-bad':p.diasEnTaller>=5?'vc-warn':'vc-ok';const emoji = isRestriccion(p.status)?'🟡':p.diasEnTaller>=10?'🔴':p.diasEnTaller>=5?'🟠':'🟢';return`<div class="veh-card ${cls}" onclick="showPlacaDetail('${p.placa}')"><span class="veh-car">🚛</span><div>${emoji}</div><div class="veh-placa">${p.placa}</div><div class="veh-dias" style="color:${p.diasEnTaller>=10?'var(--red)':p.diasEnTaller>=5?'var(--amber)':'var(--green)'}">${p.diasEnTaller}d</div><div class="veh-sist">${getSist(p.novedad,p.sistema)}</div>${esAdmin?`<div style="font-size:9px;color:var(--slate);margin-top:2px">${empresaBadge(p._empresa||lastDay._empresa)}</div>`:''}</div>`;}).join('')}</div></div><div class="dash-grid"><div class="dash-card"><div class="dash-title">📈 Tendencia de disponibilidad</div>${trendData.length<2?'<div class="nodata"><p>Se necesitan al menos 2 meses</p></div>':`<svg class="trend-svg" viewBox="0 0 ${svgW} ${svgH}" style="width:100%;height:auto"><defs><linearGradient id="tg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2563eb" stop-opacity=".25"/><stop offset="100%" stop-color="#2563eb" stop-opacity="0"/></linearGradient></defs>${[0,.25,.5,.75,1].map(f=>{const y=padT+(svgH-padT-padB)*f;const v=(maxPct-f*(maxPct-minPct)).toFixed(0);return`<line x1="${padL}" y1="${y}" x2="${svgW-padR}" y2="${y}" stroke="#e2e8f0" stroke-width="1"/><text x="${padL-4}" y="${y+4}" font-size="9" fill="#94a3b8" text-anchor="end">${v}%</text>`}).join('')}<polygon points="${areaPoints}" fill="url(#tg)"/><polyline points="${points}" fill="none" stroke="#2563eb" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>${trendData.map((t,i)=>{const x=padL+i*xStep, y=yScale(+t.pct);const clr=+t.pct>=90?'#059669':+t.pct>=85?'#d97706':'#dc2626';return`<circle cx="${x}" cy="${y}" r="5" fill="${clr}" stroke="#fff" stroke-width="2"/><text x="${x}" y="${svgH-padB+14}" font-size="9" fill="#64748b" text-anchor="middle">${t.label}</text><text x="${x}" y="${y-9}" font-size="9" fill="${clr}" text-anchor="middle" font-weight="700">${t.pct}%</text>`}).join('')}</svg>`}</div><div class="dash-card"><div class="dash-title">📊 Comparativo mensual</div>${compHTML}</div><div class="dash-card"><div class="dash-title">⚙️ Sistemas afectados — ${mesActual.label}</div><div class="bar-chart">${stA.topSist.slice(0,7).map(([s,n])=>`<div class="bar-row"><span class="bar-lbl">${s}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round(n/maxSist*100)}%;background:var(--orange)"></div></div><span class="bar-val" style="color:var(--orange)">${n}</span></div>`).join('')||'<div class="nodata"><p>Sin datos</p></div>'}</div></div><div class="dash-card"><div class="dash-title">🚛 Top placas — ${mesActual.label}<span style="font-size:10px;font-weight:400;color:var(--blue);cursor:pointer" onclick="showPlacaDetail('${stA.topPlacas[0]?.[0]||''}')">ver historial →</span></div><div class="bar-chart">${stA.topPlacas.map(([p,d],i)=>{const colors=['#2563eb','#7c3aed','#059669','#d97706','#dc2626','#0891b2','#64748b','#1d4ed8'];return`<div class="bar-row" onclick="showPlacaDetail('${p}')" style="cursor:pointer"><span class="placa" style="font-size:10px">${p}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round(d/maxPlaca*100)}%;background:${colors[i%colors.length]}"></div></div><span class="bar-val" style="color:${colors[i%colors.length]}">${d}d</span></div>`}).join('')||'<div class="nodata"><p>Sin datos</p></div>'}</div></div><div class="dash-card dash-card-full"><div class="dash-title" style="justify-content:space-between"><span>📋 Planes de acción</span>${isEditor?`<button class="btn bp btn-sm" onclick="showAddPlan()">＋ Agregar plan</button>`:''}</div><div id="planes-list">${renderPlanesHTML()}</div></div></div>`;
 }
 function renderPlanesHTML(){
 if(!planes.length) return `<div class="nodata"><p>Sin planes de acción registrados.<br>${isEditor?'Agrega el primero con el botón de arriba.':'Solo los editores pueden agregar planes.'}</p></div>`;
